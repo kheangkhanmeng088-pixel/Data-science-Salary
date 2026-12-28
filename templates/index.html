@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data Science Salary Explorer</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<style>
+:root{color-scheme:light dark;--bg:#f5f7fa;--fg:#14213d;--line:#c9d2e0;--bar:#2a6f97;--mean:#e09f3e}
+@media(prefers-color-scheme:dark){:root{--bg:#101a2e;--fg:#e8edf5;--line:#334362;--bar:#61a5c2}}
+body{background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif;max-width:1000px;margin:auto;padding:16px}
+form{display:flex;flex-wrap:wrap;gap:8px}
+input,select,button{font:inherit;padding:6px}
+#charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:24px}
+.table{overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+td,th{border-bottom:1px solid var(--line);padding:6px;text-align:left}
+</style>
+</head>
+<body>
+<h1>Data Science Salary Explorer</h1>
+<form id="filters">
+  <input name="title" placeholder="Job title" aria-label="Job title">
+  <select name="year" aria-label="Year"><option value="">All years</option>
+    {% for y in years %}<option>{{ y }}</option>{% endfor %}</select>
+  <select name="level" aria-label="Experience"><option value="">All levels</option>
+    {% for code, name in levels.items() %}<option value="{{ code }}">{{ name }}</option>{% endfor %}</select>
+  <select name="category" aria-label="Category"><option value="">All categories</option>
+    {% for c in categories %}<option>{{ c }}</option>{% endfor %}</select>
+  <button>Search</button>
+</form>
+<h2 id="status" aria-live="polite">Loading…</h2>
+<div id="charts"></div>
+<h2>Highest 50 matching salaries</h2>
+<div class="table"><table>
+  <thead><tr><th>Year<th>Job title<th>Level<th>Size<th>Work<th>Country<th>USD</tr></thead>
+  <tbody id="rows"></tbody>
+</table></div>
+<script>
+const $ = id => document.getElementById(id);
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const money = n => "$" + n.toLocaleString("en-US");
+let drawn = [];
+
+async function search(event) {
+  event?.preventDefault();
+  $("status").textContent = "Loading…";
+  try {
+    const res = await fetch("/api/analysis?" + new URLSearchParams(new FormData($("filters"))));
+    if (!res.ok) throw new Error();
+    show(await res.json());
+  } catch {
+    $("status").textContent = "Could not load data. Check the terminal and your MySQL settings.";
+  }
+}
+
+function show(data) {
+  drawn.forEach(c => c.destroy());
+  drawn = [];
+  $("charts").replaceChildren();
+  $("rows").replaceChildren();
+  if (!data.count) { $("status").textContent = "No records match. Try fewer filters."; return; }
+  $("status").textContent = `${data.count.toLocaleString()} records, median ${money(data.median)}, average ${money(data.mean)}`;
+  Chart.defaults.color = css("--fg");
+  for (const [title, items] of Object.entries(data.charts)) {
+    const box = document.createElement("div"), canvas = document.createElement("canvas");
+    box.append(canvas);
+    $("charts").append(box);
+    drawn.push(new Chart(canvas, {
+      type: "bar",
+      data: {
+        labels: items.map(i => `${i.label} (${i.count.toLocaleString()})`),
+        datasets: [["median", "Median", "--bar"], ["mean", "Average", "--mean"]].map(
+          ([key, label, color]) => ({label, data: items.map(i => i[key]), backgroundColor: css(color)}))
+      },
+      options: {indexAxis: title.startsWith("Top") ? "y" : "x",
+                plugins: {title: {display: true, text: title}}}
+    }));
+  }
+  for (const row of data.records) {
+    const tr = $("rows").insertRow();
+    row.forEach((v, i) => tr.insertCell().textContent = i === 6 ? money(v) : v);
+  }
+}
+
+$("filters").addEventListener("submit", search);
+search();
+</script>
+</body>
+</html>
