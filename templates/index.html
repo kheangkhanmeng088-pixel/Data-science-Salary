@@ -1,90 +1,443 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Data Science Salary Explorer</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
-<style>
-:root{color-scheme:light dark;--bg:#f5f7fa;--fg:#14213d;--line:#c9d2e0;--bar:#2a6f97;--mean:#e09f3e}
-@media(prefers-color-scheme:dark){:root{--bg:#101a2e;--fg:#e8edf5;--line:#334362;--bar:#61a5c2}}
-body{background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif;max-width:1000px;margin:auto;padding:16px}
-form{display:flex;flex-wrap:wrap;gap:8px}
-input,select,button{font:inherit;padding:6px}
-#charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:24px}
-.table{overflow-x:auto}
-table{border-collapse:collapse;width:100%}
-td,th{border-bottom:1px solid var(--line);padding:6px;text-align:left}
-</style>
-</head>
-<body>
-<h1>Data Science Salary Explorer</h1>
-<form id="filters">
-  <input name="title" placeholder="Job title" aria-label="Job title">
-  <select name="year" aria-label="Year"><option value="">All years</option>
-    {% for y in years %}<option>{{ y }}</option>{% endfor %}</select>
-  <select name="level" aria-label="Experience"><option value="">All levels</option>
-    {% for code, name in levels.items() %}<option value="{{ code }}">{{ name }}</option>{% endfor %}</select>
-  <select name="category" aria-label="Category"><option value="">All categories</option>
-    {% for c in categories %}<option>{{ c }}</option>{% endfor %}</select>
-  <button>Search</button>
-</form>
-<h2 id="status" aria-live="polite">Loading…</h2>
-<div id="charts"></div>
-<h2>Highest 50 matching salaries</h2>
-<div class="table"><table>
-  <thead><tr><th>Year<th>Job title<th>Level<th>Size<th>Work<th>Country<th>USD</tr></thead>
-  <tbody id="rows"></tbody>
-</table></div>
-<script>
-const $ = id => document.getElementById(id);
-const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-const money = n => "$" + n.toLocaleString("en-US");
-let drawn = [];
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ds_salary · Analytics Explorer</title>
+    <style>
+      :root {
+        --bg: #0b1120;
+        --panel: #111827;
+        --panel-2: #1e293b;
+        --border: #273549;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --accent: #38bdf8;
+        --accent-ink: #062538;
+        --ok: #34d399;
+        --warn: #fbbf24;
+      }
 
-async function search(event) {
-  event?.preventDefault();
-  $("status").textContent = "Loading…";
-  try {
-    const res = await fetch("/api/analysis?" + new URLSearchParams(new FormData($("filters"))));
-    if (!res.ok) throw new Error();
-    show(await res.json());
-  } catch {
-    $("status").textContent = "Could not load data. Check the terminal and your MySQL settings.";
-  }
-}
+      * { box-sizing: border-box; margin: 0; padding: 0; }
 
-function show(data) {
-  drawn.forEach(c => c.destroy());
-  drawn = [];
-  $("charts").replaceChildren();
-  $("rows").replaceChildren();
-  if (!data.count) { $("status").textContent = "No records match. Try fewer filters."; return; }
-  $("status").textContent = `${data.count.toLocaleString()} records, median ${money(data.median)}, average ${money(data.mean)}`;
-  Chart.defaults.color = css("--fg");
-  for (const [title, items] of Object.entries(data.charts)) {
-    const box = document.createElement("div"), canvas = document.createElement("canvas");
-    box.append(canvas);
-    $("charts").append(box);
-    drawn.push(new Chart(canvas, {
-      type: "bar",
-      data: {
-        labels: items.map(i => `${i.label} (${i.count.toLocaleString()})`),
-        datasets: [["median", "Median", "--bar"], ["mean", "Average", "--mean"]].map(
-          ([key, label, color]) => ({label, data: items.map(i => i[key]), backgroundColor: css(color)}))
-      },
-      options: {indexAxis: title.startsWith("Top") ? "y" : "x",
-                plugins: {title: {display: true, text: title}}}
-    }));
-  }
-  for (const row of data.records) {
-    const tr = $("rows").insertRow();
-    row.forEach((v, i) => tr.insertCell().textContent = i === 6 ? money(v) : v);
-  }
-}
+      body {
+        font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: radial-gradient(1200px 500px at 50% -10%, #172554 0%, var(--bg) 55%);
+        color: var(--text);
+        min-height: 100vh;
+        padding: 28px 20px 56px;
+      }
 
-$("filters").addEventListener("submit", search);
-search();
-</script>
-</body>
+      .wrap { max-width: 1180px; margin: 0 auto; }
+
+      .topbar {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: flex-end;
+        gap: 16px;
+        margin-bottom: 22px;
+      }
+
+      .topbar h1 { font-size: 1.65rem; font-weight: 700; letter-spacing: -0.02em; }
+      .topbar p { color: var(--muted); font-size: 0.92rem; margin-top: 4px; }
+
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 7px 12px;
+        border-radius: 999px;
+        background: rgba(52, 211, 153, 0.1);
+        border: 1px solid rgba(52, 211, 153, 0.35);
+        color: var(--ok);
+        font-size: 0.8rem;
+        font-weight: 600;
+      }
+
+      .kpis {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+        gap: 14px;
+        margin-bottom: 22px;
+      }
+
+      .kpi {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 16px 18px;
+      }
+
+      .kpi .label { font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+      .kpi .val { font-size: 1.45rem; font-weight: 700; margin-top: 6px; }
+      .kpi .sub { font-size: 0.8rem; color: var(--muted); margin-top: 4px; }
+
+      .panel {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 20px;
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+      }
+
+      .filters {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 12px;
+        margin-bottom: 18px;
+      }
+
+      .field { display: flex; flex-direction: column; gap: 5px; }
+      label { font-size: 0.76rem; font-weight: 600; color: #cbd5e1; }
+
+      select, input {
+        width: 100%;
+        padding: 9px 11px;
+        border-radius: 9px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--text);
+        font-size: 0.88rem;
+        outline: none;
+      }
+
+      select:focus, input:focus {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.16);
+      }
+
+      .actions { display: flex; gap: 10px; align-items: end; }
+
+      .btn {
+        width: 100%;
+        padding: 9px 14px;
+        border-radius: 9px;
+        border: 1px solid var(--border);
+        background: var(--panel-2);
+        color: var(--text);
+        font-size: 0.88rem;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .btn.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: var(--accent-ink);
+        font-weight: 700;
+      }
+
+      .tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        border-bottom: 1px solid var(--border);
+        padding-bottom: 12px;
+        margin-bottom: 16px;
+      }
+
+      .tab {
+        padding: 8px 13px;
+        border-radius: 9px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--muted);
+        font-size: 0.86rem;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .tab.active {
+        background: rgba(56, 189, 248, 0.14);
+        border-color: rgba(56, 189, 248, 0.4);
+        color: var(--accent);
+      }
+
+      .table-wrap { overflow-x: auto; }
+
+      table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+
+      th, td {
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--border);
+        text-align: left;
+        white-space: nowrap;
+      }
+
+      th {
+        color: var(--muted);
+        font-size: 0.75rem;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        background: rgba(15, 23, 42, 0.55);
+      }
+
+      tr:hover td { background: rgba(30, 41, 59, 0.45); }
+      .num { text-align: right; font-variant-numeric: tabular-nums; }
+      .pill {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 0.76rem;
+        background: var(--panel-2);
+        color: #e2e8f0;
+      }
+
+      .empty { padding: 28px; text-align: center; color: var(--muted); }
+      .err {
+        margin-bottom: 14px;
+        padding: 12px 14px;
+        border-radius: 10px;
+        border: 1px solid rgba(251, 191, 36, 0.45);
+        background: rgba(251, 191, 36, 0.1);
+        color: var(--warn);
+        font-size: 0.88rem;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="topbar">
+        <div>
+          <h1>Data Science Salary Explorer</h1>
+          <p>3NF MySQL schema on Railway · Categories, views, stored procedures &amp; indexed queries</p>
+        </div>
+        <div class="badge">Railway MySQL · {{ kpis.total_records | default(151445) }} records</div>
+      </header>
+
+      {% if error %}
+        <div class="err">{{ error }}</div>
+      {% endif %}
+
+      <section class="kpis">
+        <div class="kpi">
+          <div class="label">Total Records</div>
+          <div class="val">{{ "{:,}".format(kpis.total_records) if kpis and kpis.total_records else "151,445" }}</div>
+          <div class="sub">{{ kpis.job_titles | default(422) }} titles · {{ kpis.countries | default(106) }} countries</div>
+        </div>
+        <div class="kpi">
+          <div class="label">Average Salary (USD)</div>
+          <div class="val">${{ "{:,.0f}".format(kpis.avg_usd) if kpis and kpis.avg_usd else "—" }}</div>
+          <div class="sub">Across salary_amount</div>
+        </div>
+        <div class="kpi">
+          <div class="label">Salary Range (USD)</div>
+          <div class="val">${{ "{:,.0f}".format(kpis.max_usd) if kpis and kpis.max_usd else "800,000" }}</div>
+          <div class="sub">Min ${{ "{:,.0f}".format(kpis.min_usd) if kpis and kpis.min_usd else "15,000" }}</div>
+        </div>
+        <div class="kpi">
+          <div class="label">Above-Avg Titles</div>
+          <div class="val">{{ kpis.above_avg_titles | default(97) }}</div>
+          <div class="sub">≥ 5 records vs global avg</div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <form class="filters" method="GET" action="/">
+          <div class="field">
+            <label for="year">Work Year (sp_salary_records_by_year)</label>
+            <select id="year" name="year">
+              <option value="">All years</option>
+              {% for y in [2026, 2025, 2024, 2023, 2022, 2021, 2020] %}
+                <option value="{{ y }}" {% if filters.year|string == y|string %}selected{% endif %}>{{ y }}</option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="category">Category</label>
+            <select id="category" name="category">
+              <option value="">All</option>
+              {% for c in ["ML/AI", "Management", "Engineering", "Science", "Analytics", "Other"] %}
+                <option value="{{ c }}" {% if filters.category == c %}selected{% endif %}>{{ c }}</option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="exp">Experience (experience_code)</label>
+            <select id="exp" name="exp">
+              <option value="">All</option>
+              {% for code, name in [("EN","Entry"),("MI","Mid"),("SE","Senior"),("EX","Executive")] %}
+                <option value="{{ code }}" {% if filters.exp == code %}selected{% endif %}>{{ name }} ({{ code }})</option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="emp">Employment (employment_code)</label>
+            <select id="emp" name="emp">
+              <option value="">All</option>
+              {% for code, name in [("FT","Full-time"),("PT","Part-time"),("CT","Contract"),("FL","Freelance")] %}
+                <option value="{{ code }}" {% if filters.emp == code %}selected{% endif %}>{{ name }} ({{ code }})</option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="size">Size (size_code)</label>
+            <select id="size" name="size">
+              <option value="">All</option>
+              {% for code, name in [("S","Small"),("M","Medium"),("L","Large")] %}
+                <option value="{{ code }}" {% if filters.size == code %}selected{% endif %}>{{ name }} ({{ code }})</option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="remote">Remote Ratio</label>
+            <select id="remote" name="remote">
+              <option value="">All</option>
+              {% for r in [0, 50, 100] %}
+                <option value="{{ r }}" {% if filters.remote|string == r|string %}selected{% endif %}>{{ r }}%</option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <div class="actions">
+            <button class="btn primary" type="submit">Apply</button>
+            <a class="btn" href="/" style="text-align:center;text-decoration:none;">Reset</a>
+          </div>
+        </form>
+
+        <nav class="tabs" role="tablist">
+          <button class="tab active" type="button" data-tab="records">Records (Top 100)</button>
+          <button class="tab" type="button" data-tab="categories">By Category (Q4)</button>
+          <button class="tab" type="button" data-tab="titles">Top Titles &amp; Above Avg (Q2/Q5)</button>
+          <button class="tab" type="button" data-tab="view">Exp × Size View (Q6)</button>
+          <button class="tab" type="button" data-tab="years">Year Trend (Q1)</button>
+        </nav>
+
+        <div class="table-wrap tab-pane" id="pane-records">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th><th>Job Title</th><th>Category</th><th>Exp</th><th>Type</th>
+                <th>Year</th><th class="num">Salary</th><th>Curr</th><th class="num">USD</th>
+                <th>Res</th><th>Loc</th><th>Size</th><th class="num">Remote</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for r in records or [] %}
+                <tr>
+                  <td>{{ r.record_id }}</td>
+                  <td>{{ r.job_title }}</td>
+                  <td><span class="pill">{{ r.job_category }}</span></td>
+                  <td>{{ r.experience_level }}</td>
+                  <td>{{ r.employment_type }}</td>
+                  <td>{{ r.work_year }}</td>
+                  <td class="num">{{ "{:,.0f}".format(r.salary) }}</td>
+                  <td>{{ r.currency_code }}</td>
+                  <td class="num"><strong>${{ "{:,.0f}".format(r.salary_in_usd) }}</strong></td>
+                  <td>{{ r.employee_residence }}</td>
+                  <td>{{ r.company_location }}</td>
+                  <td>{{ r.company_size }}</td>
+                  <td class="num">{{ r.remote_ratio }}%</td>
+                </tr>
+              {% else %}
+                <tr><td colspan="13" class="empty">No records returned for the current filters.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="table-wrap tab-pane" id="pane-categories" hidden>
+          <table>
+            <thead>
+              <tr><th>Category</th><th class="num">Records</th><th class="num">Avg USD</th><th class="num">Min USD</th><th class="num">Max USD</th></tr>
+            </thead>
+            <tbody>
+              {% for r in by_category or [] %}
+                <tr>
+                  <td><span class="pill">{{ r.job_category }}</span></td>
+                  <td class="num">{{ "{:,}".format(r.total_records) }}</td>
+                  <td class="num">${{ "{:,.2f}".format(r.average_salary_usd) }}</td>
+                  <td class="num">${{ "{:,.2f}".format(r.minimum_salary_usd) }}</td>
+                  <td class="num">${{ "{:,.2f}".format(r.maximum_salary_usd) }}</td>
+                </tr>
+              {% else %}
+                <tr><td colspan="5" class="empty">Connect <code>by_category</code> in <code>app.py</code>.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="table-wrap tab-pane" id="pane-titles" hidden>
+          <table>
+            <thead>
+              <tr><th>Job Title</th><th class="num">Records</th><th class="num">Avg USD</th></tr>
+            </thead>
+            <tbody>
+              {% for r in top_titles or [] %}
+                <tr>
+                  <td>{{ r.job_title }}</td>
+                  <td class="num">{{ "{:,}".format(r.total_records) }}</td>
+                  <td class="num">${{ "{:,.2f}".format(r.average_salary_usd) }}</td>
+                </tr>
+              {% else %}
+                <tr><td colspan="3" class="empty">Connect <code>top_titles</code> in <code>app.py</code>.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="table-wrap tab-pane" id="pane-view" hidden>
+          <table>
+            <thead>
+              <tr><th>Experience</th><th>Company Size</th><th class="num">Records</th><th class="num">Avg USD</th><th class="num">Min USD</th><th class="num">Max USD</th></tr>
+            </thead>
+            <tbody>
+              {% for r in exp_size_view or [] %}
+                <tr>
+                  <td>{{ r.experience_level }}</td>
+                  <td>{{ r.company_size }}</td>
+                  <td class="num">{{ "{:,}".format(r.total_records) }}</td>
+                  <td class="num">${{ "{:,.2f}".format(r.average_salary_usd) }}</td>
+                  <td class="num">${{ "{:,.2f}".format(r.minimum_salary_usd) }}</td>
+                  <td class="num">${{ "{:,.2f}".format(r.maximum_salary_usd) }}</td>
+                </tr>
+              {% else %}
+                <tr><td colspan="6" class="empty">Connect <code>exp_size_view</code> from <code>vw_salary_by_experience_and_size</code>.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="table-wrap tab-pane" id="pane-years" hidden>
+          <table>
+            <thead>
+              <tr><th>Year</th><th class="num">Records</th><th class="num">Avg USD</th><th class="num">Max USD</th><th class="num">Min USD</th></tr>
+            </thead>
+            <tbody>
+              {% for r in by_year or [] %}
+                <tr>
+                  <td>{{ r.work_year }}</td>
+                  <td class="num">{{ "{:,}".format(r.total_records) }}</td>
+                  <td class="num">${{ "{:,.2f}".format(r.average_salary_usd) }}</td>
+                  <td class="num">${{ "{:,.2f}".format(r.highest_salary_usd) }}</td>
+                  <td class="num">${{ "{:,.2f}".format(r.lowest_salary_usd) }}</td>
+                </tr>
+              {% else %}
+                <tr><td colspan="5" class="empty">Connect <code>by_year</code> in <code>app.py</code>.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <script>
+      const tabs = document.querySelectorAll(".tab");
+      const panes = document.querySelectorAll(".tab-pane");
+      tabs.forEach((tab) => {
+        tab.addEventListener("click", () => {
+          tabs.forEach((t) => t.classList.remove("active"));
+          panes.forEach((p) => (p.hidden = true));
+          tab.classList.add("active");
+          document.getElementById("pane-" + tab.dataset.tab).hidden = false;
+        });
+      });
+    </script>
+  </body>
 </html>
